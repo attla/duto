@@ -28,7 +28,6 @@ export default async function getI18n(meta: Metadata) {
     return {} as I18nMetadata
 
   const paths: Record<string, Record<string, string>> = {}
-  const routes: Record<string, Record<string, string[]>> = {}
 
   const messages: Record<string, Record<string, string>> = {}
   for (const locale of mod.locales) {
@@ -40,52 +39,21 @@ export default async function getI18n(meta: Metadata) {
     }
   }
 
+  meta.string += `\nexport const fallbackLocale = ${JSJSON(mod.fallbackLocale)}
+export const options = ${JSJSON(mod.options)}
+export const locales = ${JSJSON(mod.locales)}
+`
+  // TODO: rever isso... pode nao estar populando _paths e __paths corretamente..
+  intl(mod.fallbackLocale, mod.locales, messages, paths)
+  return meta.i18n = { ...mod, messages, paths }
+}
+
+export function i18nRoutes(meta: Metadata) {
   for (const r of meta.routes) {
     if (typeof r.pattern !== 'string') return r
     const path = r.pattern.split('/')
-    const _paths = Array.from(new Set(mod.locales.map(locale => path.map(p => paths[locale]?.[p] || p).join('/'))))
-    // return mod.locales.map(locale => path.map(p => p.includes(':') || p.includes('?') || p.includes('*') ? p : ))
+    const _paths = Array.from(new Set(meta.i18n.locales.map(locale => path.map(p => meta.i18n.paths[locale]?.[p] || p).join('/'))))
 
     r.pattern = _paths.length === 1 ? _paths[0] : _paths
   }
-
-  // console.log(meta.routes)
-  // meta.routes.map(r => console.log(r.pattern))
-  // rrrr.map(r => console.log(r))
-  // process.exit(0)
-
-
-
-  const i18n: I18nMetadata = {
-    ...mod,
-    // routes,
-    messages,
-    // routeMap: Object.fromEntries(
-    //   Object.values(paths)
-    //     .map(paths => Object.entries(paths).map(([key, path]) => path == key ? 0 : [path, key]).filter(Boolean))
-    //     .flat() as Array<[string, string]>
-    // ),
-    // pageRoutes: [],
-    string: '',
-  }
-
-  // Object.entries(routes)
-  //   .forEach(([locale, paths]) => {
-  //      Object.entries(paths)
-  //       .forEach(([route, path]) => i18n.pageRoutes.push({ locale, path }))
-  //   })
-
-  i18n.string = `export const fallbackLocale = ${JSJSON(mod.fallbackLocale)}
-export const options = ${JSJSON(mod.options)}
-export const locales = ${JSJSON(mod.locales)}
-export const messages = ${JSJSON(messages)}
-
-export const paths = ${JSJSON(paths)}
-`
-// export const routes = ${JSJSON(routes)}
-// export const routeMap = ${JSJSON(i18n.routeMap)}
-  // export const pageRoutes = ${JSJSON(i18n.pageRoutes)}
-
-  intl(i18n.fallbackLocale, i18n.locales, messages, paths, i18n.routeMap)
-  return meta.i18n = i18n
 }

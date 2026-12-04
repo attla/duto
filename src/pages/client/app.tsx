@@ -1,5 +1,5 @@
 // @ts-ignore
-import ':duto/hmr'
+import 'duto/hmr'
 
 import { render, h, Fragment, type ComponentChild, type ComponentType } from 'preact'
 import { flushSync, useLayoutEffect, useReducer, useRef } from 'preact/compat'
@@ -12,8 +12,12 @@ import { setThemeAttr, getTheme } from './theme'
 // @ts-ignore
 setThemeAttr(getTheme())
 
-// @ts-ignore
-import { fallbackLocale, locales } from ':duto/i18n'
+import {
+  $, query,
+  views, layouts,
+  fallbackLocale, locales
+} from 'duto'
+
 import i18n, {
   detect, isPrefixed,
   getLocale, setLocale,
@@ -29,18 +33,14 @@ await i18n(fallbackLocale, locales, {}, {})
 import EI18n from '../i18n/element'
 import Link from './link'
 
-import {
-  views,
-  layouts,
-// @ts-ignore
-} from ':duto'
 // @ts-ignore
 import ':root/css'
 
 // @ts-ignore
-self.$duto = self.$duto || {}
+self.$ = $ || self.$ || {}
 // @ts-ignore
-Object.assign($duto, {
+Object.assign(self.$, {
+  query,
   i18n: {
     detect, isPrefixed,
     getLocale, setLocale,
@@ -53,21 +53,18 @@ Object.assign($duto, {
 
 type NormalizedParams = Record<string, string | string[] | undefined>
 
-function normalizeParams(
-  raw: Record<string, string>,
-  defs: Params,
-): NormalizedParams {
+function normalizeParams(raw: Record<string, string | undefined>, defs: Params): NormalizedParams {
   const result: NormalizedParams = {}
+  for (const key in defs) {
+    // Object.prototype.hasOwnProperty.call
+    if (!Object.hasOwn(defs, key)) continue
 
-  for (let i = 0, len = defs.length; i < len; i++) {
-    const def = defs[i]
-    const name = def[0]
-    const flags = def[1]
-    const val = raw[name]
+    const flag = defs[key]
+    const val = raw[key] ?? (flag & 2 ? raw['*'] : undefined)
 
-    if (flags & 2) {
+    if (flag & 2) {
       if (!val) {
-        result[name] = flags & 1 ? undefined : []
+        result[key] = flag & 1 ? undefined : []
         continue
       }
 
@@ -75,18 +72,13 @@ function normalizeParams(
       let count = 0
 
       for (let j = 0, n = parts.length; j < n; j++) {
-        if (parts[j]) {
-          parts[count++] = parts[j]
-        }
+        if (parts[j]) parts[count++] = parts[j]
       }
 
       parts.length = count
-      result[name] = parts
+      result[key] = parts
     } else {
-      result[name] =
-        val === undefined && (flags & 1) !== 0
-          ? undefined
-          : val
+      result[key] = val === undefined && (flag & 1) !== 0 ? undefined : val
     }
   }
 
@@ -106,7 +98,7 @@ function normalizeParams(
 type LayoutComp = ComponentType<any>
 type Rendered = { layouts: LayoutComp[], page: ComponentChild }
 
-const imp = (p: string) => import((p[0] == '/' ? '' : '/') + p)
+const imp = (p: string) => import('/'+ p +'.js')
 
 const depthOf = (p: string) => p.split('/').filter(Boolean).length
 const sortedLayouts: LayoutDef[] = [...(layouts as LayoutDef[])]
@@ -302,7 +294,10 @@ function App() {
     }
   }
 
-  const matched = sortedLayouts.filter(l => matchRoute(parser, l.path, location, true)[0])
+  const rawView = view ? view[0] : location
+  const viewCandidates = Array.isArray(rawView) ? rawView : [rawView]
+  const matched = sortedLayouts.filter(l => viewCandidates.some(v => v.startsWith(l.path)))
+  // const matched = sortedLayouts.filter(l => viewCandidates.some(v => matchRoute(parser, l.path, v, true)[0]))
 
   const { 0: _wild, ...clean } = params
   const key = view ? keyOf(view, clean, matched) : ''
@@ -313,8 +308,7 @@ function App() {
       return
     }
 
-    // @ts-ignore
-    $duto.route = { pattern, params: clean, path: location }
+    $.route = { pattern, params: clean, path: location }
 
     const done = resolved.get(key)
     if (done) {
@@ -361,23 +355,12 @@ while (document.body.firstChild)
 render(<Router aroundNav={aroundNav}>
   {/* @ts-ignore */}
   {h(() => {
-    // @ts-ignore
-    if ($duto?.$) return
+    if ($.$) return
     document.body.removeAttribute('hidden')
 
     const [,navigate] = useLocation()
-    // @ts-ignore
-    $duto.$ = true
-    // @ts-ignore
-    $duto.navigate = navigate
-    // @ts-ignore
-    $duto.params = useParams()
-
-    const [search, setSearch] = useSearchParams()
-    // @ts-ignore
-    $duto.search = search
-    // @ts-ignore
-    $duto.setSearch = setSearch
+    $.$ = true
+    $.go = navigate
 
     for (let [tag, el, opts] of [
       ['i-i', EI18n],

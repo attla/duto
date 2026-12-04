@@ -1,4 +1,4 @@
-import { t, Link } from 'duto'
+import { $, query, t, Link } from 'duto'
 import { JSJSON } from 't0n'
 import type { Post, Posts } from '@/types'
 import NotFound from '../404'
@@ -74,10 +74,10 @@ export default function BlogPost({ post, slug }: Props) {
 
       <div class="mt-12 p-4 rounded-lg text-sm bg-sky-50 text-sky-700 dark:bg-zinc-700 dark:text-white/80">
         {[
-          ['Route', window.$duto?.route?.pattern],
-          ['Route path', window.$duto?.route?.path],
-          ['Route params', JSJSON(window?.$duto?.route?.params || {})],
-          ['Route search params', window?.$duto?.search?.toString()],
+          ['Route', $.route.pattern],
+          ['Route path', $.route.path],
+          ['Route params', JSJSON($.route.params || {})],
+          ['Route search params', query.toString()],
         ].map(([label, info]) => ( <div><b>{label}:</b> {info || 'n/a'}</div>))}
       </div>
     </>

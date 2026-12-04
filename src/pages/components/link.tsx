@@ -1,5 +1,6 @@
 import { useLocation } from 'wouter-preact'
 import type { LinkProps } from 'wouter-preact'
+import type { SignalLike } from 'preact'
 
 const isExternalUrl = (href?: string) =>
   href ? href.startsWith('http')
@@ -11,7 +12,8 @@ export const Link = ({
   to = '',
   href = to,
   ...rest
-}: LinkProps) => {
+}: LinkProps & { href?: string | (string & SignalLike<string>) }) => {
+  // @ts-ignore
   if (isExternalUrl(rest.href = href)) {
     rest.target = '_blank'
     rest.rel = 'noopener noreferrer'
@@ -25,6 +27,8 @@ export const Link = ({
     : ''
   rest.class = baseClass + (pathname === href ? ' active' : '')
 
+  // @ts-ignore
   !href && (delete rest.href)
+  // @ts-ignore
   return <a {...rest} />
 }

@@ -12,6 +12,8 @@ import { getAsset, getChunk } from './assets'
 import { resolveStaticOutputPath } from './routes'
 import { setLocale } from '../i18n/client'
 
+import { $ } from 'duto'
+
 import type { Metadata, IRoute, RouteParams, StaticProps, SummaryMetadata } from './types'
 import { logLevel } from 't0n/log'
 
@@ -85,11 +87,11 @@ export async function renderPage(
     // @ts-ignore
     global.window = {
       location: global.location, // @ts-ignore
-      $duto: {
-        navigate: {},
-        route: { pattern: page.pattern, params: prop.routeParams, path: global.location.pathname },
-      }
+      // $: {
+      //   route: { pattern: page.pattern, params: prop.routeParams, path: global.location.pathname },
+      // }
     }
+    $.route = { pattern: page.pattern, params: prop.routeParams, path: global.location.pathname }
 
     let html = ''
 
@@ -180,7 +182,7 @@ function buildHtml(
 
   const prepend = assets.map(asset => {
     const href = getAsset(asset)
-    return href ? `<link rel="preload" href="${href}" as="style" onload="this.rel='stylesheet'">` : null
+    return href ? `<link rel="preload" href="${href}" as="style" onload="this.onload=null;this.rel='stylesheet'">` : null
   }).filter(Boolean).join('')
 
   if (html.includes('</head>')) {

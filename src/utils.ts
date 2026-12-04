@@ -1,4 +1,4 @@
-import { IMPORT, isAsync } from 't0n'
+import { scan as _scan, isAsync } from 't0n'
 import { dirname, join } from 'pathe'
 import { error, rn } from 't0n/log'
 
@@ -23,46 +23,13 @@ export const formatTime = (ms: number) => {
   return `${Math.floor(ms / 60000)}m ${((ms % 60000) / 1000).toFixed(1)}s`
 }
 
-// TODO: maybe transfer to t0n
-const _join = (a: string[]) => a.length === 1 ? a[0] : `{${a.join(',')}}`
-export async function* scan(
+export function scan(
   dir: string | string[],
   ext: string | string[],
   ignore?: string[],
   cwd?: string,
-): AsyncGenerator<{
-  path: string,
-  fullPath: string,
-  mod: <R = any>() => Promise<R>,
-  file: () => Bun.BunFile,
-  text: () => Promise<string>,
-  json: () => Promise<any>,
-  // slice: (start?: number, end?: number, contentType?: string) => Blob,
-  // image: (options?: Bun.Image.ConstructorOptions) => Bun.Image,
-  // formData: () => Promise<FormData>,
-  // arrayBuffer: () => Promise<ArrayBuffer>,
-  // bytes: () => Promise<Uint8Array<ArrayBuffer>>,
-  // stream: () => ReadableStream<Uint8Array<ArrayBuffer>>,
-}> {
-  if (typeof dir !== 'string') dir = _join(dir)
-  if (typeof ext !== 'string') ext = _join(ext)
-
-  cwd ??= _root
-  for await (const fullPath of new Bun.Glob(dir +'/**/*.'+ ext).scan({
-    cwd,
-    absolute: true,
-    onlyFiles: true, // @ts-ignore
-    ignore: ignore ?? ['*.d.*'],
-  })) {
-    yield {
-      fullPath,
-      path: fullPath.split(cwd as string)[1],
-      mod: async <R = any>() => IMPORT<R>(fullPath),
-      file: () => Bun.file(fullPath),
-      text: async () => Bun.file(fullPath).text(),
-      json: async () => Bun.file(fullPath).json(),
-    }
-  }
+) {
+  return _scan(dir, ext, ignore, cwd ?? _root)
 }
 
 export function shell(cb: Function) {

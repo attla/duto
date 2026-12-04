@@ -54,7 +54,7 @@ export default command({
           i2++
 
           if (i2 > 3 && max2 > 4) {
-            console.log(dim(`    [+${max2 - i2} more paths]`))
+            console.log(dim(`├   └ +`+underline(`${max2 - i2} more paths`)))
             break
           }
         }

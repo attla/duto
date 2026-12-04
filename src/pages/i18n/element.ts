@@ -1,5 +1,5 @@
 import { on } from 't0n'
-import { $ } from './client'
+import { _t } from './client'
 
 export default class EI18n extends HTMLElement {
   static observedAttributes = ['s']
@@ -29,7 +29,7 @@ export default class EI18n extends HTMLElement {
     const key = this.getAttribute('s')
     if (!key) return
 
-    this.innerHTML = $(key)
+    this.innerHTML = _t(key)
     this.#builded = true
   }
 }

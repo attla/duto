@@ -18,11 +18,8 @@ export type I18nMetadata = {
   fallbackLocale: string,
   locales: string[],
   messages: Record<string, Record<string, string>>,
-  routes: Record<string, Record<string, string>>,
-  routeMap: Record<string, string>,
-  pageRoutes: { locale: string, path: string }[]
+  paths: Record<string, Record<string, string>>
   options: Record<string, string>,
-  string: string,
 }
 
 export type SummaryMetadata = {
@@ -32,6 +29,21 @@ export type SummaryMetadata = {
   sizeBr: number,
   sizeJS: number,
   children?: Map<string, SummaryMetadata>,
+}
+
+export type Heading = {
+  depth: number
+  text: string
+  slug: string
+}
+
+export type Content = {
+  meta: Record<string, any>,
+  headings: Heading,
+  content: FunctionComponent<VNode>,
+  // string: string,
+  path: string,
+  format: 'md' | 'mdx',
 }
 
 export type Metadata = {
@@ -63,12 +75,13 @@ export type Metadata = {
   routes: Routes, // client-side
   // routes: Map<string, IRoute>, // client-side
   i18n: I18nMetadata,
+  content: Map<string, Content>,
+  contentId: string,
   string: string,
   summary: Map<string, SummaryMetadata>,
 }
 
 export type Page<P = {}> = FunctionComponent<VNode<P>>
-// A page module as imported by Bun/Vite
 export type PageModule<P = {}> = {
   default: Page<P>, // ComponentType<VNode<any>>,
   getStaticProps?: GetStaticProps,
@@ -88,7 +101,7 @@ export type StaticProps = Record<string, unknown>
 
 export type RouteParams = Record<string, string | string[] | undefined>
 export type GetProps = (params: RouteParams) => StaticProps | Promise<StaticProps>
-export type Params = [string, number][]
+export type Params = Record<string, number>
 
 export type View = [string | string[], Page | string, Params | 0, GetProps | 0 | 1 | null, Page | string]
 

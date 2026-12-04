@@ -1,7 +1,11 @@
 import { dirname, join } from 'pathe'
-import { NF_NAMES } from './constants'
-import { _root } from '@/utils'
-import type { Metadata, IRoute, RouteParams, Params, } from './types'
+import { extname } from 'node:path'
+import { newID } from 't0n'
+import { warn } from 't0n/log'
+import { DYNAMIC_RE, INTERNAL_RE, LAYOUT_RE, NF_NAMES, FILE_EXTENSIONS, USE_CLIENT_RE, USE_RAW_RE, USE_HTML_RE } from './constants'
+import { _root, scan } from '@/utils'
+
+import type { Metadata, IRoute, RouteParams, Params, PageModule } from './types'
 
 export const router = new Bun.FileSystemRouter({
   style: 'nextjs',
@@ -25,6 +29,81 @@ export const match404 = (meta: Metadata, path: string) => {
   }
 
   return ''
+}
+
+export async function getPages(meta: Metadata) {
+  const nf = new Map<string, IRoute>()
+  const layouts = new Map<string, IRoute>()
+  const loads = new Map<string, IRoute>()
+  const pages = new Map<string, IRoute>()
+  const routes: IRoute[] = []
+
+  for await (const { path, fullPath, mod, text } of scan(meta.dir, FILE_EXTENSIONS)) {
+    const _mod = await mod<PageModule>()
+    if (!_mod?.default) {
+      warn(`No default export in ${path} — skipped`)
+      continue
+    }
+
+    const ext = extname(fullPath)
+    const filePath = path.split(meta.dir+'/').pop() as string
+    const name = filePath.replace(ext, '')
+    const { pattern, params } = filePathToWouterPattern(name)
+
+    const fileName = fullPath.replace(ext, '').split('/').pop() as string
+    const content = await text()
+
+    const page: IRoute = {
+      id: newID(),
+      name,
+      path: fullPath,
+      pattern, // @ts-ignore
+      params,
+      is404: fileName ? NF_NAMES.includes(fileName) : false,
+      isDynamic: DYNAMIC_RE.test(path),
+      isInternal: INTERNAL_RE.test(path),
+
+      mod: _mod,
+      content: content,
+      layouts: [],
+      hasLoading: typeof _mod.Loading === 'function',
+      hasGetStaticProps: typeof _mod.getStaticProps === 'function',
+      hasGetProps: typeof _mod.getProps === 'function',
+      useClient: USE_CLIENT_RE.test(content),
+      useRaw: USE_RAW_RE.test(content),
+      useHtml: USE_HTML_RE.test(content),
+    }
+
+    if (LAYOUT_RE.test(path)) {
+      layouts.set(name, page)
+      continue
+    }
+
+    if (page.hasLoading)
+      loads.set(name, page)
+
+    if (page.is404) {
+      nf.set(name, page)
+      routes.push(page)
+      pages.set(fullPath, page)
+      continue
+    }
+
+    if (!page.isInternal)
+      pages.set(fullPath, page)
+
+    if (!page.isInternal && !page.useRaw && !page.useHtml)
+      routes.push(page)
+  }
+
+  meta.nf = nf
+  meta.loads = loads
+  meta.layouts = layouts
+  meta.pages = pages
+  meta.routes = await sortRoutes(meta, routes)
+
+  meta.entries = meta.routes.filter(r => !r.is404).map(r => r.path)
+  meta.entries.push(meta.entry)
 }
 
 export async function getLayouts(meta: Metadata, path: string) {
@@ -61,7 +140,7 @@ export async function sortRoutes(meta: Metadata, routes: IRoute[]) {
 
   for (const route of routes) {
     route.layouts = await getLayouts(meta, route.name)
-    metas.set(route, getRouteMeta(route.pattern))
+    metas.set(route, getRouteMeta(route.pattern as string))
   }
 
   return routes.sort((a, b) => {
@@ -92,7 +171,7 @@ export async function sortRoutes(meta: Metadata, routes: IRoute[]) {
     if (ma.count !== mb.count)
       return mb.count - ma.count
 
-    return a.pattern.localeCompare(b.pattern)
+    return (a.pattern as string).localeCompare(b.pattern as string)
   })
 }
 
@@ -142,21 +221,13 @@ const PARAM_RE = /^\[(\w+)\]$/
 const OPTIONAL = 1
 const CATCH_ALL = 2
 
-export function filePathToWouterPattern(
-  path: string,
-): {
+export function filePathToWouterPattern(path: string): {
   pattern: string,
   params: Params,
 } {
-  const normalized =
-    path === 'index'
-      ? ''
-      : path.endsWith('/index')
-        ? path.slice(0, -6)
-        : path
-
+  const normalized = path === 'index' ? '' : (path.endsWith('/index') ? path.slice(0, -6) : path).replace(/\/_?(layout)$/i, '')
   const segments = normalized ? normalized.split('/') : []
-  const params: [string, number][] = []
+  const params: Params = {}
   const patternParts: string[] = []
 
   for (let i = 0; i < segments.length; i++) {
@@ -164,7 +235,7 @@ export function filePathToWouterPattern(
     const isLast = i === segments.length - 1
 
     if (isLast && CATCHALL_NAMES.has(segment)) {
-      params.push(['*', CATCH_ALL])
+      params['*'] = CATCH_ALL
       patternParts.push('*')
       continue
     }
@@ -172,7 +243,7 @@ export function filePathToWouterPattern(
     let match = OPTIONAL_CATCH_ALL_RE.exec(segment)
 
     if (match) {
-      params.push([match[1], OPTIONAL | CATCH_ALL])
+      params[match[1]] = OPTIONAL | CATCH_ALL
       patternParts.push('*?')
       continue
     }
@@ -180,7 +251,7 @@ export function filePathToWouterPattern(
     match = CATCH_ALL_RE.exec(segment)
 
     if (match) {
-      params.push([match[1], CATCH_ALL])
+      params[match[1]] = CATCH_ALL
       patternParts.push('*')
       continue
     }
@@ -188,7 +259,7 @@ export function filePathToWouterPattern(
     match = OPTIONAL_RE.exec(segment)
 
     if (match) {
-      params.push([match[1], OPTIONAL])
+      params[match[1]] = OPTIONAL
       patternParts.push(`:${match[1]}?`)
       continue
     }
@@ -196,7 +267,7 @@ export function filePathToWouterPattern(
     match = PARAM_RE.exec(segment)
 
     if (match) {
-      params.push([match[1], 0])
+      params[match[1]] = 0
       patternParts.push(`:${match[1]}`)
       continue
     }
@@ -205,9 +276,7 @@ export function filePathToWouterPattern(
   }
 
   return {
-    pattern: patternParts.length
-      ? `/${patternParts.join('/')}`
-      : '/',
+    pattern: patternParts.length ? `/${patternParts.join('/')}` : '/',
     params,
   }
 }

@@ -1,6 +1,6 @@
 import { existsSync, rmSync } from 'node:fs'
 import { cp, mkdir } from 'node:fs/promises'
-import { dirname, extname, isAbsolute, join, relative } from 'node:path'
+import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 
 import tailwind from 'bun-plugin-tailwind'
 import { IMPORT, JSJSON } from 't0n'
@@ -17,11 +17,13 @@ import { reload } from '#/cli/utils'
 import { resolveExtension } from './file'
 
 import type { DutoOptions, IRoute, Metadata } from './types'
+import { route } from '#/i18n/client'
+import { fileURLToPath } from 'node:url'
 
 let metadata: Metadata
 
-const VIRTUAL_ID = ':duto'
-const NAMESPACE = 'duto'
+// const VIRTUAL_ID = ':duto'
+// const NAMESPACE = 'duto'
 const APP_ID = ':duto/client/app.tsx'
 
 const CSS_CANDIDATES = [
@@ -99,6 +101,7 @@ export async function build(opts: DutoOptions) {
 
   await patchApp()
   await writeI18n()
+  await writeContent()
 
   return result
 }
@@ -181,24 +184,41 @@ function createPlugins(): Bun.BunPlugin[] {
           return { path }
         })
 
-        build.onResolve({ filter: /^:duto/ }, args => {
-          const id = args.path
+        build.onResolve({ filter: /^duto/ }, ({ path }) => {
+          if (path.endsWith('/hmr') && metadata.hmr)
+            return { path: join(_pages, 'client', 'hmr.ts') }
 
-          if (EXT_RE.test(id) && id.includes('/')) {
-            const path = join(_pages, id.replace(VIRTUAL_ID, ''))
-            return { path }
-          }
+          return { path: fileURLToPath(import.meta.resolve('duto')), namespace: 'duto' }
+        }).onResolve(
+          { filter: /^\.\.?\//, namespace: 'duto' },
+          ({ path, importer }) => ({ path: resolve(dirname(fileURLToPath(importer)), path) })
+        ).onLoad(
+          { filter: /.*/, namespace: 'duto' },
+          // async ({ path }) => {
+          //   console.log(path.replace('file://', ''))
+          //   return { contents: `${(await Bun.file(path.replace('file://', '')).text()).replaceAll(`'./`, fi)}\n${metadata.string}`, loader: 'ts' }
+          // }
+          async ({ path }) => ({ contents: `${await Bun.file(path).text()}\n${metadata.string}`, loader: 'ts' })
+        )
 
-          if (id.endsWith('/hmr') && metadata.hmr)
-            return { path: join(_pages, 'client', id.replace(VIRTUAL_ID, '') + '.ts') }
+        // build.onResolve({ filter: /^:duto/ }, args => {
+        //   const id = args.path
 
-          return { path: id, namespace: NAMESPACE }
-        })
+        //   if (EXT_RE.test(id) && id.includes('/')) {
+        //     const path = join(_pages, id.replace(VIRTUAL_ID, ''))
+        //     return { path }
+        //   }
 
-        build.onLoad({ filter: /.*/, namespace: NAMESPACE }, args => ({
-          contents: args.path.endsWith('/i18n') ? metadata.i18n.string : metadata.string,
-          loader: 'ts',
-        }))
+        //   if (id.endsWith('/hmr') && metadata.hmr)
+        //     return { path: join(_pages, 'client', id.replace(VIRTUAL_ID, '') + '.ts') }
+
+        //   return { path: id, namespace: NAMESPACE }
+        // })
+
+        // build.onLoad({ filter: /.*/, namespace: 'duto' }, args => ({
+        //   contents: args.path.endsWith('/i18n') ? metadata.i18n.string : metadata.string,
+        //   loader: 'ts',
+        // }))
 
         build.onLoad({ filter: PAGES_RE }, async args => {
           if (args.path.includes('node_modules') || !args.path.includes(metadata.root)) return
@@ -219,6 +239,9 @@ function createPlugins(): Bun.BunPlugin[] {
 async function compile(entrypoints: string[]) {
   const filePattern = '[dir]/[name]-[hash6].[ext]' // used to map output to source
 
+  const files: Record<string, string> = {}
+  for (const [path, mdx] of metadata.content) files[path] = String(mdx.content)
+
   const result = await Bun.build({
     entrypoints,
     root: metadata.root,
@@ -237,6 +260,7 @@ async function compile(entrypoints: string[]) {
       'process.env.NODE_ENV': '"production"',
     },
     plugins,
+    files,
   })
 
   if (!result.success)
@@ -245,8 +269,10 @@ async function compile(entrypoints: string[]) {
   const dirs = new Set<string>()
   for (const out of result.outputs) {
     const meta = result.metafile!.outputs[out.path]!
-    const fileName = (meta.entryPoint || Object.keys(meta.inputs)?.at(-1) || out.path).replace(/^\.\//, '').replaceAll('_.._', '..')
-    const dest = metadata.minify ? out.hash! + extname(out.path) : fileName.replace('../../packages/duto/src/pages', '')
+    // if (!meta) console.log(out.path, result)
+    // @ts-ignore
+    const fileName = (meta?.entryPoint || (meta?.inputs ? Object.keys(meta.inputs)?.at(-1) : out.path)).replace(/^\.\//, '').replaceAll('_.._', '..')
+    const dest = metadata.minify ? out.hash! + (extname(out.path) || '.js') : fileName.replace('../../packages/duto/src/pages', '')
     const filePath = join(metadata.outPath, dest)
 
     const fileDir = dirname(filePath)
@@ -285,18 +311,31 @@ async function compile(entrypoints: string[]) {
 
 async function patchApp() {
   const dest = getChunk(APP_ID)
-  let content = metadata.cache.get(baseKey(dest))
+  let app = metadata.cache.get(baseKey(dest))
+  if (!app) return
 
-  if (!content) return
+  const queue = [
+    [join(metadata.root, metadata.outDir, dest), app]
+  ]
 
-  const seen = new Set<string>()
-  for (const r of routesOf()) {
-    const rDest = getChunk(r.path.replace(metadata.root, ''))
-    seen.add(rDest)
-    writeProps(r, rDest)
-    content = content.replace(r.path, rDest)
+  const imports = getImports(app)
+  for (const path of imports) {
+    const _path = join(metadata.root, metadata.outDir, path)
+    queue.push([_path, await Bun.file(_path).text()])
+    // content = content.replaceAll(path, '/'+ path.split('/').at(-1)!.split('-').at(-1)!)
   }
-  await Bun.write(join(metadata.root, metadata.outDir, dest), content)
+
+  for (let [path, content] of queue) {
+    const seen = new Set<string>()
+    for (const r of routesOf()) {
+      const rDest = getChunk(r.path.replace(metadata.root, ''))
+      seen.add(rDest)
+      writeProps(r, rDest)
+      content = content.replaceAll(r.path, rDest.replace(/^\/+|\.js$/g, ''))
+    }
+
+    await Bun.write(path, content)
+  }
 }
 async function writeProps(r: IRoute, dest: string) {
   if (!r.props) return
@@ -325,6 +364,31 @@ async function writeI18n(locale?: string) {
       messages: mod.messages ?? mod.default?.messages,
     })};export{a as default}`,
   )
+}
+
+export async function writeContent() {
+  if (!metadata.content.size) return
+  const infos: Record<string, Record<string, any>> = {}
+  const dirs = new Set<string>()
+  for (let [path, mdx] of metadata.content) {
+    infos[path] = mdx.meta
+    const [locale, ...parts] = path.split('/')
+    if (metadata.i18n.locales.includes(locale))
+      path = route(parts.join('/'), locale)
+
+    const outputPath = join(metadata.outPath, path +'.js')
+
+    // TODO: melhorar isso, codigo repetido..
+    const fileDir = dirname(outputPath)
+    if (fileDir !== metadata.outPath && !dirs.has(fileDir)) {
+      dirs.add(fileDir)
+      await mkdir(fileDir, { recursive: true })
+    }
+
+    await Bun.write(outputPath, `const meta=${JSJSON(mdx.meta)},headings=${JSJSON(mdx.headings)},content=${JSJSON(mdx.content)};export{meta,headings,content}`)
+  }
+
+  // await Bun.write(join(metadata.outPath, 'content-metadata.js'), 'export default '+ JSJSON(infos))
 }
 
 export default config

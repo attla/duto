@@ -1,9 +1,25 @@
 import { h, type JSX } from 'preact'
+import { signal } from '@preact/signals'
 import { on, emit } from 't0n'
+import { go } from 'duto'
 import { local } from '#/client/storage'
 
+export const locale = signal<string>()
+
+let _locales: string[] = []
+let _messages: Record<string, Record<string, string>> = {}
+let _paths: Record<string, Record<string, string>> = {}
+let __paths: Record<string, string> = {}
+
+let _locale: string = ''
+let _detected: string = ''
+let _prefixed: boolean = false
+
+export const isPrefixed = () => _prefixed
+
+// @ts-ignore
 const sync = async e => {
-  _locale = e?.val ? e.val : getLocale()
+  locale.value = _locale = e?.val ? e.val : getLocale()
   await loadLang(_locale)
   emit('@i18n', e)
 }
@@ -69,16 +85,6 @@ export const detect = (locales: string[], defaultLocale: string) => {
 
 const fixDate = (str: string) => str.replace(/de/g, (match, offset, val) => val.lastIndexOf('de', offset - 1) === -1 ? match : '').replace(/\s+/g, ' ').trim()
 
-let _locales: string[] = []
-let _messages: Record<string, Record<string, string>> = {}
-let _paths: Record<string, Record<string, string>> = {}
-// let _routeMap: Record<string, string> = {}
-
-let _locale: string = ''
-let _detected: string = ''
-export let _prefixed: boolean = false
-
-export const isPrefixed = () => _prefixed
 
 export const getLocale = () => {
   if (typeof window === 'undefined') {
@@ -97,7 +103,7 @@ export const getLocale = () => {
 }
 
 export const setLocale = async (lang: string) => {
-  _locale = accepted(lang, _locales, _detected)
+  locale.value = _locale = accepted(lang, _locales, _detected)
   await loadLang(_locale)
   cache(_locale)
 }
@@ -106,7 +112,13 @@ async function loadLang(lang: string) {
   if (!_paths[lang] || !_messages[lang]) {
     const intlMod = await import('/'+ lang +'.js')
     if (!intlMod) return
-    _paths[lang] = intlMod.paths ?? intlMod.default?.paths
+    const paths = _paths[lang] = intlMod.paths ?? intlMod.default?.paths
+
+    for (const key in paths) {
+      // Object.prototype.hasOwnProperty.call
+      if (Object.hasOwn(paths, key)) __paths[paths[key]] = key
+    }
+
     _messages[lang] = intlMod.messages ?? intlMod.default?.messages
   }
 }
@@ -116,14 +128,12 @@ export default async function i18n(
   locales: string[],
   messages: Record<string, Record<string, string>>,
   paths: Record<string, Record<string, string>>,
-  // routeMap: Record<string, string>,
 ) {
   _locales = locales
   _messages = messages
   _paths = paths
-  // _routeMap = routeMap
   _detected = detect(locales, fallbackLocale)
-  _locale = typeof window === 'undefined' ? fallbackLocale : getLocale()
+  locale.value = _locale = typeof window === 'undefined' ? fallbackLocale : getLocale()
 
   await loadLang(_locale)
 }
@@ -150,17 +160,24 @@ export const updatePickers = (lang?: string) => {
   })
 }
 
+export const _route = (key = '', lang?: string) => {
+  lang ??= accepted(lang, _locales, _locale)
+  return lookup(key in __paths ? __paths[key] : key, lang)
+}
+
 export const route = (key = '', lang?: string) => {
   lang ??= accepted(lang, _locales, _locale)
-  return (_prefixed ? '/'+ lang : '') + (key ? '/'+key.split('/').map(p => _paths[lang]?.[p] || p).join('/') : '')
+  return (_prefixed ? '/' + lang : '') + (key ? '/' + key.split('/').map(p => {
+    const key = p in __paths ? __paths[p] : p
+    return key in _paths[lang] ? _paths[lang][key] : key
+  }).join('/') : '')
 }
 
 export const redirect = (key = '', lang?: string) => {
   lang ??= accepted(lang, _locales, _locale)
   const path = route(key, lang)
 
-  if (!location.pathname.endsWith(path)) // @ts-ignore
-    self.$duto?.navigate(path)
+  !location.pathname.endsWith(path) && go(path)
 }
 ////////////////////////////////////////////////////////////////////////////////
 type Primitives = string | number | boolean
@@ -241,7 +258,7 @@ const render = (key: string, params?: Params, lang?: string): Hybrid =>
   hybridNode(key, translate(key, params, lang), lang, params)
 
 // $t('key'), $t('key', lang), $t('key', params), $t('key', params, lang)
-export const $ = ((key: string, ...rest: unknown[]): string => {
+export const _t = ((key: string, ...rest: unknown[]): string => {
   const { params, lang } = parseArgs(rest)
   return translate(key, params, lang)
 }) as TStrFunc

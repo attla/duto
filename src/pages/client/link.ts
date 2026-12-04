@@ -1,10 +1,25 @@
 import { on } from 't0n'
+import { go } from 'duto'
 import { route } from '../i18n/client'
 
-addEventListener('@navigate', e => {
+const scrollHistory: Record<string, number> = {}
+// @ts-ignore
+const sync = async e => {
+  self.scrollTo(0, scrollHistory[self.location.pathname] ?? 0)
+}
+
+on('popstate', sync)
+on('pushState', sync)
+on('replaceState', sync)
+// on('hashchange', sync)
+
+addEventListener('@go', e => {
   const el = (e as CustomEvent<HTMLAnchorElement>).detail
-  // @ts-ignore
-  if (el.href) $duto.navigate?.(el.href)
+  if (el.href) {
+    scrollHistory[self.location.pathname] = self.scrollY
+    scrollHistory[el.href.split('?')[0].replace(self.location.origin, '')] = 0
+    go(el.href)
+  }
 })
 
 export default class Link extends HTMLAnchorElement {
@@ -60,7 +75,7 @@ export default class Link extends HTMLAnchorElement {
 
     e.preventDefault()
     if (this.hasAttribute('href'))
-      self.dispatchEvent(new CustomEvent('@navigate', { detail: this }))
+      self.dispatchEvent(new CustomEvent('@go', { detail: this }))
 
     // TODO: scroll from #hash to elements
   }

@@ -1,4 +1,4 @@
-import { $ } from 'duto'
+import { _t } from 'duto'
 
 export type Props = {
   children?: preact.ComponentChildren
@@ -25,8 +25,8 @@ export function Html({
     className,
   ].filter(Boolean).join(' ')
 
-  const _title = [name, $(title ?? '')].filter(Boolean).join(' › ')
-  const _description = $(description || title || '')
+  const _title = [name, _t(title ?? '')].filter(Boolean).join(' › ')
+  const _description = _t(description || title || '')
 
   return (
     <html class={_class} {...props}>
