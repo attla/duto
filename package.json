@@ -1,12 +1,15 @@
 {
   "name": "duto",
   "description": "All-in-one serverless framework for web artisans",
-  "version": "0.261203.0",
+  "version": "0.261207.1",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.d.ts",
   "bin": "./src/cli.ts",
-  "files": ["src"],
+  "files": [
+    "src",
+    "tsconfig.json"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./auth": "./src/server/auth/index.ts",

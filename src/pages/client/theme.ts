@@ -14,14 +14,14 @@ export const setThemeAttr = (theme: Theme) => {
 
 const isValid = (val: string) => themes.includes(val)
 export const getTheme = () => {
-  const val = local.get<string>(key) || ''
+  const val = local.$get<string>(key, '')
   return isValid(val) ? val : 'auto'
 }
 export const setTheme = (theme: Theme) => {
   setThemeAttr(theme)
   isValid(theme)
-    ? local.set(key, theme)
-    : local.remove(key)
+    ? local.$set(key, theme)
+    : local.$delete(key)
 }
 
 const sync = e => {

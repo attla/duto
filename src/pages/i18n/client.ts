@@ -138,8 +138,8 @@ export default async function i18n(
   await loadLang(_locale)
 }
 
-export const cache = (val: string) => local.set('lang', accepted(val, _locales, ''))
-export const cached = () => local.get('lang') as string || ''
+export const cache = (val: string) => local.$set('lang', accepted(val, _locales, ''))
+export const cached = () => local.$get('lang', '')
 
 export const updateWidth = (el: HTMLSelectElement) => {
   if (el) {
@@ -160,6 +160,7 @@ export const updatePickers = (lang?: string) => {
   })
 }
 
+// route path to message
 export const _route = (key = '', lang?: string) => {
   lang ??= accepted(lang, _locales, _locale)
   return lookup(key in __paths ? __paths[key] : key, lang)
@@ -168,6 +169,9 @@ export const _route = (key = '', lang?: string) => {
 export const route = (key = '', lang?: string) => {
   lang ??= accepted(lang, _locales, _locale)
   return (_prefixed ? '/' + lang : '') + (key ? '/' + key.split('/').map(p => {
+    if (!p) return ''
+    if (p.startsWith('_')) return p.replace(/^_+/, '')
+
     const key = p in __paths ? __paths[p] : p
     return key in _paths[lang] ? _paths[lang][key] : key
   }).join('/') : '')

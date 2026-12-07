@@ -1,5 +1,5 @@
 import { on } from 't0n'
-import { go } from 'duto'
+import { go, $ } from 'duto'
 import { route } from '../i18n/client'
 
 const scrollHistory: Record<string, number> = {}
@@ -33,7 +33,7 @@ export default class Link extends HTMLAnchorElement {
     'ping',
     'type',
   ]
-  #unsubscribe: (() => void) | null = null
+  #unsubscribe: (() => void)[] = []
   #href: string | null = null
 
   constructor() {
@@ -42,8 +42,13 @@ export default class Link extends HTMLAnchorElement {
   }
 
   connectedCallback() {
-    this.#href = this.getAttribute('href') // @ts-ignore
-    this.#unsubscribe = on('@i18n', e => this.build(e?.val))
+    this.#href = this.getAttribute('href')
+    this.#unsubscribe = [
+      // @ts-ignore
+      on('@i18n', e => this.build(e?.val)),
+      // @ts-ignore
+      on('@go', e => this.active(e.href)),
+    ]
 
     document.readyState === 'interactive' || document.readyState === 'complete'
       ? this.build()
@@ -52,9 +57,9 @@ export default class Link extends HTMLAnchorElement {
 
   disconnectedCallback() {
     this.removeEventListener('click', this.#onClick)
-    if (this.#unsubscribe) {
-      this.#unsubscribe?.()
-      this.#unsubscribe = null
+    if (this.#unsubscribe.length) {
+      this.#unsubscribe.forEach(unsub => unsub?.())
+      this.#unsubscribe = []
     }
   }
 
@@ -62,6 +67,14 @@ export default class Link extends HTMLAnchorElement {
     const href = this.#href
     if (!href || href.charCodeAt(0) === 47 || href.startsWith('http')) return
     this.setAttribute('href', route(href, val))
+    this.active($.route.path)
+  }
+
+  active(path: string) {
+    const href = this.getAttribute('href')
+    console.log(path, href)
+    console.log(path === href)
+    this.toggleAttribute('active', path === href || path === this.#href)
   }
 
   #onClick = (e: MouseEvent) => {
@@ -74,7 +87,7 @@ export default class Link extends HTMLAnchorElement {
     ) return
 
     e.preventDefault()
-    if (this.hasAttribute('href'))
+    if (this.hasAttribute('href')) // TODO: resumir com dados basicos no detail
       self.dispatchEvent(new CustomEvent('@go', { detail: this }))
 
     // TODO: scroll from #hash to elements

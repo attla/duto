@@ -1,5 +1,4 @@
-import { on } from 't0n'
-import { useSignal } from '@preact/signals'
+import { signal } from '@preact/signals'
 import { useLayoutEffect } from 'preact/hooks'
 import { local, getLocale, setLocale, isPrefixed, redirect } from 'duto'
 import { options } from '@/i18n'
@@ -13,23 +12,23 @@ function Languages(props: any) {
 }
 export default function LocaleSelect({ class: className = '' }) {
   const localeOptions = Object.entries(options).map(([value, label]) => ({ label, value }))
-  const selectedValue = useSignal(getLocale())
-  const unsubscribe: (() => void)[] = []
+  const selectedValue = signal(getLocale())
+
+  let unsubscribe: (() => void) | null = null
   const handle = (e: any, lang?: string) => {
     lang ??= getLocale()
     selectedValue.value = lang
   }
 
   useLayoutEffect(() => {
+    unsubscribe = local.$subscribe('lang', val => !isPrefixed() && handle(null, val as string))
     const lang = getLocale()
     selectedValue.value = lang
-    !unsubscribe.length && unsubscribe.push(
-      local.subscribe('lang', e => !isPrefixed() && handle(null, e?.val as string)),
-      on('popstate', handle),
-    )
 
+    addEventListener('popstate', handle)
     return () => {
-      unsubscribe.forEach(unsub => unsub?.())
+      removeEventListener('popstate', handle)
+      unsubscribe?.()
     }
   }, [])
 

@@ -5,16 +5,14 @@ import { on } from 't0n'
 // ─── Tipos públicos ──────────────────────────────────────────────────────────
 
 export type QueryPrimitive = string | number | boolean | bigint | null | undefined
-
 export type QueryInput =
   | QueryPrimitive
   | Date
   | readonly QueryInput[]
   | { readonly [key: string]: QueryInput }
 
-export interface IQueryObject {
-  [key: string]: string | IQueryObject
-}
+export type QueryValue = string | QueryValue[] | { [key: string]: QueryValue }
+export type IQueryObject = { [key: string]: QueryValue }
 
 export interface IQueryBinding {
   value: ReadonlySignal<string>
@@ -22,84 +20,49 @@ export interface IQueryBinding {
 }
 
 export interface IQueryNodeApi {
-  /** Leitura reativa (estilo signal). Escrita aceita primitivos, arrays, objetos e Date. */
-  get value(): string | undefined
+  get value(): QueryValue | undefined
   set value(next: QueryInput)
-
-  /** Signal do valor — passe direto no JSX para atualizar só o texto, sem re-render. */
-  readonly $signal: ReadonlySignal<string | undefined>
-  /** Igual a `$signal`, mas `undefined` vira `''` (útil em atributos e inputs). */
+  readonly $signal: ReadonlySignal<QueryValue | undefined>
   readonly $text: ReadonlySignal<string>
-  /** Sub-árvore como objeto: `?f[a]=1&f[b][c]=2` → `query.f.$object` = `{ a: '1', b: { c: '2' } }`. */
-  readonly $object: IQueryObject
-  /** `true` se existe o parâmetro ou algum filho dele. */
+  readonly $object: QueryValue | undefined
   readonly $exists: boolean
-  /** Props prontas para `<input {...query.q.$bind} />`. */
   readonly $bind: IQueryBinding
-  /** Chave serializada, ex.: `cat[1][name]`. */
   readonly $key: string
-
-  peek(): string | undefined
-  subscribe(callback: (value: string | undefined) => void): () => void
+  peek(): QueryValue | undefined
+  subscribe(callback: (value: QueryValue | undefined) => void): () => void
   $set(next: QueryInput): void
   $delete(): void
-  /**
-   * Registra a URL atual no histórico (`pushState`). Sem chamar isso, toda escrita usa
-   * `replaceState`. Chamado no mesmo tick de uma escrita, a escrita vira uma única entrada.
-   */
   $push(): void
-  /** Acesso a filhos com nomes reservados: `query.$at('value')`, `query.$at('a', 0, 'then')`. */
   $at(...segments: Array<string | number>): QueryNode
-
   toString(): string
   valueOf(): string
-  toJSON(): string | IQueryObject | undefined
+  toJSON(): QueryValue | undefined
+  toJson(): QueryValue | undefined
 }
 
-/** Tipo estrito: filhos tipados, escrita apenas via `.value =` ou `$set()`. */
 export type QueryNode = IQueryNodeApi & { [key: string]: QueryNode }
-
-/**
- * Tipo solto: permite atribuição direta (`query.s = 'x'`, `query.a[1].b = 'y'`).
- *
- * Exceção à regra de não usar `any`: assinaturas de índice do TypeScript não aceitam
- * tipos diferentes para leitura e escrita, então não há como tipar `query.x` como nó
- * na leitura e aceitar `string` na escrita ao mesmo tempo.
- */
-export type QueryRoot = IQueryNodeApi & {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  [key: string]: any
-}
+export type QueryRoot = IQueryNodeApi & { [key: string]: any }
 
 // ─── Estado base ─────────────────────────────────────────────────────────────
 
 const IS_BROWSER = typeof window !== 'undefined'
-const SEGMENT_PATTERN = /\[([^\]]*)\]/g
-
 const rawSearch = signal<string>(IS_BROWSER ? self.location.search : '')
 
-/** Query string atual (ex.: `?page=2`). */
 export const search: ReadonlySignal<string> = rawSearch
-
-/** Params parseados uma única vez por mudança de URL. Não mute a instância retornada. */
 export const searchParams: ReadonlySignal<URLSearchParams> = computed(
   () => new URLSearchParams(rawSearch.value),
 )
 
-// ─── Sincronização com a URL ─────────────────────────────────────────────────
-
 function syncFromLocation(): void {
   const current = self.location.search
-
-  if (rawSearch.peek() !== current)
-    rawSearch.value = current
+  if (rawSearch.peek() !== current) rawSearch.value = current
 }
 
 on('popstate', syncFromLocation)
 on('pushState', syncFromLocation)
 on('replaceState', syncFromLocation)
 
-// ─── Commit no histórico (coalescido por microtask) ──────────────────────────
+// ─── Histórico ───────────────────────────────────────────────────────────────
 
 let flushScheduled = false
 let pushRequested = false
@@ -108,22 +71,15 @@ function flushHistory(): void {
   const push = pushRequested
   flushScheduled = false
   pushRequested = false
-
   const next = rawSearch.peek()
-  if (!push && next === self.location.search) return
-
+  if (!IS_BROWSER || (!push && next === self.location.search)) return
   const url = `${self.location.pathname}${next}${self.location.hash}`
-
-  if (push) {
-    self.history.pushState(null, '', url)
-  } else {
-    self.history.replaceState(self.history.state, '', url)
-  }
+  if (push) self.history.pushState(null, '', url)
+  else self.history.replaceState(self.history.state, '', url)
 }
 
 function scheduleFlush(): void {
   if (!IS_BROWSER || flushScheduled) return
-
   flushScheduled = true
   queueMicrotask(flushHistory)
 }
@@ -133,197 +89,382 @@ function requestPush(): void {
   scheduleFlush()
 }
 
-function serialize(draft: URLSearchParams): string {
-  // Mantém `[` e `]` legíveis na URL; o parse continua idêntico.
-  const queryString = draft.toString().replace(/%5B/gi, '[').replace(/%5D/gi, ']')
-  return queryString ? `?${queryString}` : ''
+// ─── Tokenizer ────────────────────────────────────────────────────────────────
+
+interface PathSegment {
+  key: string
+  append?: boolean
+  explicitIndex?: boolean
 }
 
-function commit(draft: URLSearchParams): void {
-  const next = serialize(draft)
-  if (next === rawSearch.peek()) return
+function decodePart(value: string): string {
+  try {
+    return decodeURIComponent(value.replace(/\+/g, ' '))
+  } catch {
+    return value.replace(/\+/g, ' ')
+  }
+}
 
-  // Atualização otimista: leituras logo após a escrita já veem o novo valor.
+/**
+ * Separa primeiro a sintaxe e só depois decodifica cada segmento. Isso preserva
+ * a diferença entre `a.b` (caminho) e `a%2Eb` (uma única chave contendo ponto).
+ */
+function tokenize(name: string): PathSegment[] {
+  // Colchetes percent-encoded também representam delimitadores de caminho.
+  name = name.replace(/%5B/gi, '[').replace(/%5D/gi, ']')
+  const result: PathSegment[] = []
+  let i = 0
+  let buffer = ''
+
+  const pushBuffer = () => {
+    if (buffer !== '') {
+      result.push({ key: decodePart(buffer) })
+      buffer = ''
+    }
+  }
+
+  while (i < name.length) {
+    const char = name[i]
+    if (char === '.') {
+      pushBuffer()
+      i++
+      continue
+    }
+    if (char === '[') {
+      pushBuffer()
+      const end = name.indexOf(']', i + 1)
+      if (end === -1) {
+        buffer += name.slice(i)
+        break
+      }
+      const raw = name.slice(i + 1, end)
+      if (raw === '') result.push({ key: '', append: true })
+      else {
+        const decoded = decodePart(raw)
+        const numeric = /^(0|[1-9]\d*)$/.test(decoded)
+        result.push({ key: decoded, explicitIndex: numeric })
+      }
+      i = end + 1
+      continue
+    }
+    buffer += char
+    i++
+  }
+  pushBuffer()
+  return result
+}
+
+function decodeQueryValue(value: string): string {
+  return decodePart(value)
+}
+
+function parseEntries(input: string): Array<[string, string]> {
+  const source = input.startsWith('?') ? input.slice(1) : input
+  const entries: Array<[string, string]> = []
+  if (!source) return entries
+
+  for (const part of source.split('&')) {
+    if (!part) continue
+    const equal = part.indexOf('=')
+    const key = equal < 0 ? part : part.slice(0, equal)
+    const value = equal < 0 ? '' : part.slice(equal + 1)
+    entries.push([key, decodeQueryValue(value)])
+  }
+  return entries
+}
+
+// ─── Parser ───────────────────────────────────────────────────────────────────
+
+type MutableValue = string | MutableValue[] | { [key: string]: MutableValue }
+
+function isRecord(value: unknown): value is { [key: string]: MutableValue } {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function parseSearch(input: string): IQueryObject {
+  const root: IQueryObject = Object.create(null)
+  // Cada campo de um array de objetos possui seu próprio contador. Assim
+  // `items[].name=a&items[].name=b` e `items[].id=1&items[].id=2` alinham índices.
+  const counters = new Map<string, number>()
+  const counterBases = new Map<string, number>()
+
+  for (const [rawName, value] of parseEntries(input)) {
+    const segments = tokenize(rawName)
+    if (!segments.length) continue
+
+    let cursor: any = root
+    const concrete: string[] = []
+
+    for (let i = 0; i < segments.length; i++) {
+      const segment = segments[i]
+      const last = i === segments.length - 1
+      const nextIsAppend = segments.slice(i + 1).some(part => part.append)
+      let key = segment.key
+
+      if (segment.append) {
+        if (!Array.isArray(cursor)) {
+          // Um segmento [] sempre precisa apontar para um array. Em conflitos,
+          // a estrutura mais específica (array) prevalece.
+          if (isRecord(cursor)) {
+            const parentKey = concrete.pop()
+            if (parentKey !== undefined) {
+              const parent = getMutableAt(root, concrete)
+              parent[parentKey] = []
+              cursor = parent[parentKey]
+              concrete.push(parentKey)
+            }
+          }
+        }
+        if (!Array.isArray(cursor)) break
+
+        let index: number
+        if (nextIsAppend) index = 0
+        else {
+          const suffix = segments.slice(i + 1).map(part => part.append ? '[]' : part.key).join('.')
+          const counterKey = `${concrete.join('\u0001')}\u0002${suffix || '$value'}`
+          const count = counters.get(counterKey) ?? 0
+          const base = counterBases.get(counterKey) ?? (cursor.length && isRecord(cursor[0]) ? 0 : cursor.length)
+          counterBases.set(counterKey, base)
+          index = base + count
+          counters.set(counterKey, count + 1)
+        }
+        while (cursor.length <= index) cursor.push(undefined)
+        concrete.push(String(index))
+        if (last) {
+          cursor[index] = mergeRepeated(cursor[index], value)
+        } else {
+          if (cursor[index] === undefined || typeof cursor[index] !== 'object') {
+            cursor[index] = (segments[i + 1]?.append || segments[i + 1]?.explicitIndex) ? [] : Object.create(null)
+          }
+          cursor = cursor[index]
+        }
+        continue
+      }
+
+      if (Array.isArray(cursor)) {
+        const index = segment.explicitIndex ? Number(key) : Number.NaN
+        if (!Number.isNaN(index)) {
+          while (cursor.length <= index) cursor.push(undefined)
+          if (last) cursor[index] = mergeRepeated(cursor[index], value)
+          else {
+            if (cursor[index] === undefined || typeof cursor[index] !== 'object')
+              cursor[index] = (segments[i + 1]?.append || segments[i + 1]?.explicitIndex) ? [] : Object.create(null)
+            cursor = cursor[index]
+          }
+          concrete.push(String(index))
+          continue
+        }
+        break
+      }
+
+      if (last) {
+        cursor[key] = mergeRepeated(cursor[key], value)
+      } else {
+        const wantsArray = segments[i + 1]?.append === true || segments[i + 1]?.explicitIndex === true
+        if (cursor[key] === undefined || typeof cursor[key] !== 'object')
+          cursor[key] = wantsArray ? [] : Object.create(null)
+        cursor = cursor[key]
+      }
+      concrete.push(key)
+    }
+  }
+
+  return root
+}
+
+function mergeRepeated(previous: any, next: string): MutableValue {
+  if (previous === undefined) return next
+  if (Array.isArray(previous)) return [...previous, next]
+  return [previous, next]
+}
+
+function getMutableAt(root: any, path: string[]): any {
+  let cursor = root
+  for (const part of path) cursor = cursor?.[Array.isArray(cursor) ? Number(part) : part]
+  return cursor
+}
+
+// ─── Caminhos internos ────────────────────────────────────────────────────────
+
+function nodePath(key: string): PathSegment[] {
+  if (!key) return []
+  // As chaves internas usam `root[child][0]`. A notação com ponto só é usada
+  // para nomes vindos da URL; nomes de propriedades do Proxy ficam entre colchetes.
+  return tokenize(key)
+}
+
+function childKey(base: string, name: string): string {
+  const safe = name.replace(/%/g, '%25').replace(/\[/g, '%5B').replace(/\]/g, '%5D')
+  if (!base) return /^[^.[\]]+$/.test(name) ? safe : `[${safe}]`
+  return `${base}[${safe}]`
+}
+
+function resolvePath(root: QueryValue | undefined, path: PathSegment[]): QueryValue | undefined {
+  let cursor: any = root
+  for (const segment of path) {
+    if (cursor == null) return undefined
+    if (Array.isArray(cursor)) {
+      const index = segment.append ? 0 : Number(segment.key)
+      if (!Number.isInteger(index) || index < 0) return undefined
+      cursor = cursor[index]
+    } else if (isRecord(cursor)) cursor = cursor[segment.key]
+    else return undefined
+  }
+  return cursor
+}
+
+function branchAt(root: IQueryObject, path: PathSegment[]): QueryValue | undefined {
+  return resolvePath(root, path)
+}
+
+function hasPath(root: IQueryObject, path: PathSegment[]): boolean {
+  if (!path.length) return Object.keys(root).length > 0
+  let cursor: any = root
+  for (const segment of path) {
+    if (cursor == null) return false
+    if (Array.isArray(cursor)) {
+      const index = segment.append ? 0 : Number(segment.key)
+      if (!Number.isInteger(index) || !(index in cursor)) return false
+      cursor = cursor[index]
+    } else if (isRecord(cursor) && Object.prototype.hasOwnProperty.call(cursor, segment.key)) {
+      cursor = cursor[segment.key]
+    } else return false
+  }
+  return true
+}
+
+// ─── Serializer ───────────────────────────────────────────────────────────────
+
+function encodeKeyPart(value: string): string {
+  return encodeURIComponent(value).replace(/\./g, '%2E').replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
+}
+
+function serializeTree(value: QueryValue | undefined): string {
+  if (value === undefined) return ''
+  const pairs: string[] = []
+
+  const visit = (current: any, path: string) => {
+    if (current === undefined || current === null) return
+    if (Array.isArray(current)) {
+      current.forEach((item, index) => {
+        const segment = Array.isArray(item) ? `[${index}]` : '[]'
+        visit(item, `${path}${segment}`)
+      })
+      return
+    }
+    if (isRecord(current)) {
+      for (const [key, child] of Object.entries(current)) {
+        const encoded = encodeKeyPart(key)
+        visit(child, path ? `${path}[${encoded}]` : encoded)
+      }
+      return
+    }
+    if (path) pairs.push(`${path}=${encodeURIComponent(String(current)).replace(/%20/g, '+')}`)
+  }
+
+  visit(value, '')
+  return pairs.length ? `?${pairs.join('&')}` : ''
+}
+
+function normalizeInput(input: QueryInput): QueryValue | undefined {
+  if (input === undefined || input === null) return undefined
+  if (input instanceof Date) return input.toISOString()
+  if (Array.isArray(input)) {
+    const result: QueryValue[] = []
+    for (const item of input) {
+      const normalized = normalizeInput(item)
+      if (normalized !== undefined) result.push(normalized)
+    }
+    return result
+  }
+  if (typeof input === 'object') {
+    const result: IQueryObject = Object.create(null)
+    for (const [key, child] of Object.entries(input)) {
+      const normalized = normalizeInput(child)
+      if (normalized !== undefined) result[key] = normalized
+    }
+    return result
+  }
+  return String(input)
+}
+
+function setPath(root: IQueryObject, path: PathSegment[], value: QueryValue | undefined): void {
+  if (!path.length) {
+    for (const key of Object.keys(root)) delete root[key]
+    if (isRecord(value)) Object.assign(root, value)
+    return
+  }
+
+  let cursor: any = root
+  for (let i = 0; i < path.length; i++) {
+    const segment = path[i]
+    const last = i === path.length - 1
+    const key = segment.append ? String(Array.isArray(cursor) ? cursor.length : 0) : segment.key
+
+    if (Array.isArray(cursor)) {
+      const index = segment.append ? cursor.length : Number(key)
+      if (!Number.isInteger(index) || index < 0) return
+      if (last) {
+        if (value === undefined) cursor.splice(index, 1)
+        else cursor[index] = value
+      } else {
+        if (cursor[index] === undefined || typeof cursor[index] !== 'object')
+          cursor[index] = path[i + 1].append ? [] : Object.create(null)
+        cursor = cursor[index]
+      }
+    } else {
+      if (last) {
+        if (value === undefined) delete cursor[key]
+        else cursor[key] = value
+      } else {
+        const wantsArray = path[i + 1].append || path[i + 1].explicitIndex
+        if (cursor[key] === undefined || typeof cursor[key] !== 'object')
+          cursor[key] = wantsArray ? [] : Object.create(null)
+        cursor = cursor[key]
+      }
+    }
+  }
+}
+
+function write(key: string, input: QueryInput): void {
+  const root = parseSearch(rawSearch.peek())
+  const path = nodePath(key)
+  setPath(root, path, normalizeInput(input))
+  const next = serializeTree(root)
+  if (next === rawSearch.peek()) return
   rawSearch.value = next
   scheduleFlush()
 }
 
-// ─── Chaves e caminhos ───────────────────────────────────────────────────────
 
-function splitKey(key: string): string[] {
-  const open = key.indexOf('[')
-  if (open === -1) return [key]
-
-  const segments = [key.slice(0, open)]
-
-  for (const match of key.slice(open).matchAll(SEGMENT_PATTERN)) {
-    segments.push(match[1])
-  }
-
-  return segments
-}
-
-function joinKey(base: string, segments: readonly string[]): string {
-  return segments.reduce((acc, part) => (acc ? `${acc}[${part}]` : part), base)
-}
-
-/** Segmentos de `name` relativos a `key`, ou `null` se não pertencer à sub-árvore. */
-function relativeSegments(name: string, key: string): string[] | null {
-  if (!key) return name ? splitKey(name) : null
-  if (!name.startsWith(`${key}[`)) return null
-
-  const segments = splitKey(name.slice(key.length)).slice(1)
-  return segments.length > 0 ? segments : null
-}
-
-// ─── Escrita ─────────────────────────────────────────────────────────────────
-
-function removeBranch(draft: URLSearchParams, path: readonly string[]): void {
-  const names = [...draft.keys()]
-
-  if (path.length === 0) {
-    for (const name of names) draft.delete(name)
-    return
-  }
-
-  const key = joinKey('', path)
-  const prefix = `${key}[`
-
-  // Filhos antigos (ex.: cat[1][name] quando agora cat = '1').
-  for (const name of names) {
-    if (name === key || name.startsWith(prefix)) draft.delete(name)
-  }
-
-  // Pais primitivos antigos (ex.: cat=1 quando agora cat[1][name] = 'nome').
-  for (let i = 1; i < path.length; i++) {
-    draft.delete(joinKey('', path.slice(0, i)))
-  }
-}
-
-function assign(draft: URLSearchParams, path: readonly string[], input: QueryInput): void {
-  if (input === undefined || input === null || input === '') return
-
-  if (input instanceof Date) {
-    if (path.length > 0) draft.set(joinKey('', path), input.toISOString())
-    return
-  }
-
-  if (typeof input === 'object') {
-    for (const [name, child] of Object.entries(input) as Array<[string, QueryInput]>) {
-      assign(draft, [...path, name], child)
-    }
-    return
-  }
-
-  if (path.length > 0) draft.set(joinKey('', path), String(input))
-}
-
-function write(key: string, input: QueryInput): void {
-  const path = key ? splitKey(key) : []
-  const draft = new URLSearchParams(searchParams.peek())
-
-  removeBranch(draft, path)
-  assign(draft, path, input)
-  commit(draft)
-}
-
-/**
- * Agrupa várias escritas: notifica os signals uma vez e atualiza a URL uma vez.
- *
- * updateQuery((q) => { q.page.value = 1; q.sort.value = 'name'; q.$push() })
- */
-export function updateQuery(recipe: (root: QueryRoot) => void): void {
-  batch(() => recipe(query))
-}
-
-// ─── Leitura de sub-árvores ──────────────────────────────────────────────────
-
-function serializeBranch(source: URLSearchParams, key: string): string {
-  const branch = new URLSearchParams()
-
-  for (const [name, value] of source) {
-    if (relativeSegments(name, key)) branch.append(name, value)
-  }
-
-  return branch.toString()
-}
-
-function readBranch(serialized: string, key: string): IQueryObject {
-  const result: IQueryObject = Object.create(null)
-
-  for (const [name, value] of new URLSearchParams(serialized)) {
-    const segments = relativeSegments(name, key)
-    if (!segments) continue
-
-    const last = segments.length - 1
-    let cursor = result
-
-    for (let i = 0; i < last; i++) {
-      const current = cursor[segments[i]]
-
-      if (typeof current === 'object') {
-        cursor = current
-        continue
-      }
-
-      // Filhos vencem um primitivo no mesmo caminho.
-      const created: IQueryObject = Object.create(null)
-      cursor[segments[i]] = created
-      cursor = created
-    }
-
-    // Em chaves repetidas mantém o primeiro valor, igual a URLSearchParams.get().
-    cursor[segments[last]] ??= value
-  }
-
-  return result
-}
-
-// ─── Nós (cacheados por chave) ───────────────────────────────────────────────
+// ─── Nós reativos ─────────────────────────────────────────────────────────────
 
 class QueryNodeState {
-  readonly value: ReadonlySignal<string | undefined>
+  readonly value: ReadonlySignal<QueryValue | undefined>
   readonly proxy: QueryNode
-
   private textSignal?: ReadonlySignal<string>
-  private objectSignal?: ReadonlySignal<IQueryObject>
+  private objectSignal?: ReadonlySignal<QueryValue | undefined>
   private existsSignal?: ReadonlySignal<boolean>
   private binding?: IQueryBinding
 
   constructor(readonly key: string) {
-    // `computed` deduplica: o componente só re-renderiza quando ESTA chave muda.
-    this.value = computed(() => (key ? (searchParams.value.get(key) ?? undefined) : undefined))
+    this.value = computed(() => branchAt(parseSearch(rawSearch.value), nodePath(key)))
     this.proxy = new Proxy(Object.create(null) as object, createHandler(this)) as QueryNode
   }
 
   get text(): ReadonlySignal<string> {
-    return (this.textSignal ??= computed(() => this.value.value ?? ''))
+    return (this.textSignal ??= computed(() => {
+      const value = this.value.value
+      return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
+    }))
   }
 
-  get object(): ReadonlySignal<IQueryObject> {
-    if (!this.objectSignal) {
-      // Só reconstrói o objeto quando a própria sub-árvore muda.
-      const branch = computed(() => serializeBranch(searchParams.value, this.key))
-      this.objectSignal = computed(() => readBranch(branch.value, this.key))
-    }
-
-    return this.objectSignal
+  get object(): ReadonlySignal<QueryValue | undefined> {
+    return (this.objectSignal ??= computed(() => this.value.value))
   }
 
   get exists(): ReadonlySignal<boolean> {
-    return (this.existsSignal ??= computed(() => {
-      const source = searchParams.value
-      if (!this.key) return source.toString() !== ''
-      if (source.has(this.key)) return true
-
-      const prefix = `${this.key}[`
-
-      for (const name of source.keys()) {
-        if (name.startsWith(prefix)) return true
-      }
-
-      return false
-    }))
+    return (this.existsSignal ??= computed(() => hasPath(parseSearch(rawSearch.value), nodePath(this.key))))
   }
 
   get bind(): IQueryBinding {
@@ -336,56 +477,36 @@ class QueryNodeState {
     })
   }
 
-  readonly peek = (): string | undefined => this.value.peek()
-
-  readonly subscribe = (callback: (value: string | undefined) => void): (() => void) =>
+  readonly peek = (): QueryValue | undefined => this.value.peek()
+  readonly subscribe = (callback: (value: QueryValue | undefined) => void): (() => void) =>
     this.value.subscribe(callback)
-
   readonly set = (input: QueryInput): void => write(this.key, input)
-
   readonly remove = (): void => write(this.key, undefined)
-
   readonly push = (): void => requestPush()
-
   readonly at = (...segments: Array<string | number>): QueryNode =>
-    getNode(joinKey(this.key, segments.map(String)))
-
-  readonly toText = (): string => this.value.value ?? ''
-
+    getNode(segments.reduce<string>((key, segment) => childKey(key, String(segment)), this.key))
+  readonly toText = (): string => this.value.value == null ? '' : typeof this.value.value === 'string' ? this.value.value : serializeTree(this.value.value)
   readonly toPrimitive = (hint: string): string | number => {
     const current = this.value.value
     if (hint === 'number') return current === undefined ? NaN : Number(current)
-    return current ?? ''
+    return this.toText()
   }
-
-  readonly toJSON = (): string | IQueryObject | undefined => {
-    const current = this.value.value
-    if (current !== undefined) return current
-
-    const object = this.object.value
-    return Object.keys(object).length > 0 ? object : undefined
-  }
-
-  childKey(name: string): string {
-    return joinKey(this.key, [name])
-  }
+  readonly toJSON = (): QueryValue | undefined => this.value.value
 }
 
 function createHandler(node: QueryNodeState): ProxyHandler<object> {
   return {
     get(_target, prop) {
-      if (typeof prop === 'symbol') {
-        return prop === Symbol.toPrimitive ? node.toPrimitive : undefined
-      }
-
+      if (typeof prop === 'symbol') return prop === Symbol.toPrimitive ? node.toPrimitive : undefined
       switch (prop) {
         case 'value': return node.value.value
         case 'peek': return node.peek
         case 'subscribe': return node.subscribe
         case 'toString':
-        case 'valueOf': return node.toText
-        case 'toJSON': return node.toJSON
-        case 'then': return undefined // evita ser tratado como Promise em `await`
+        case 'valueOf': return node.key ? node.toText : () => rawSearch.value
+        case 'toJSON':
+        case 'toJson': return node.toJSON
+        case 'then': return undefined
         case '$signal': return node.value
         case '$text': return node.text
         case '$object': return node.object.value
@@ -396,26 +517,21 @@ function createHandler(node: QueryNodeState): ProxyHandler<object> {
         case '$delete': return node.remove
         case '$push': return node.push
         case '$at': return node.at
-        default: return getNode(node.childKey(prop))
+        default: return getNode(childKey(node.key, prop))
       }
     },
-
     set(_target, prop, input) {
       if (typeof prop === 'symbol') return false
-
-      write(prop === 'value' ? node.key : node.childKey(prop), input as QueryInput)
+      write(prop === 'value' ? node.key : childKey(node.key, prop), input as QueryInput)
       return true
     },
-
     deleteProperty(_target, prop) {
       if (typeof prop === 'symbol') return false
-
-      write(node.childKey(prop), undefined)
+      write(childKey(node.key, prop), undefined)
       return true
     },
-
     has(_target, prop) {
-      return typeof prop === 'string' && getState(node.childKey(prop)).exists.value
+      return typeof prop === 'string' && getState(childKey(node.key, prop)).exists.value
     },
   }
 }
@@ -424,12 +540,10 @@ const nodes = new Map<string, QueryNodeState>()
 
 function getState(key: string): QueryNodeState {
   let state = nodes.get(key)
-
   if (!state) {
     state = new QueryNodeState(key)
     nodes.set(key, state)
   }
-
   return state
 }
 
@@ -437,4 +551,10 @@ function getNode(key: string): QueryNode {
   return getState(key).proxy
 }
 
+export function updateQuery(recipe: (root: QueryRoot) => void): void {
+  batch(() => recipe(query))
+}
+
 export const query: QueryRoot = getNode('')
+
+// string=hello&stringAcentos=caf%C3%A9%20com%20a%C3%A7%C3%BAcar%20e%20p%C3%A3o&stringEspacos=hello%20world&stringPlus=hello+world&stringSimbolos=%26%3D%3F%2F%23%25&stringVazia=&stringTrue=true&stringFalse=false&numero=42&numeroNegativo=-17&float=3.14159&floatNegativo=-0.5&infinity=Infinity&infinityNegativo=-Infinity&nan=NaN&zero=0&zeroNegativo=-0&expoente=1e10&hex=0xFF&objeto.valor=um%20valor&objeto.outroValor=123&objeto.null=null&objeto.undefined=undefined&array[]=a&array[]=b&array[]=c&arrayNumerico[]=1&arrayNumerico[]=2&arrayNumerico[]=-3&arrayFloat[]=1.5&arrayFloat[]=-2.25&arrayVazio[]=&arrayNull[]=null&arrayUndefined[]=undefined&arrayMisto[]=texto&arrayMisto[]=123&arrayMisto[]=null&arrayMisto[]=undefined&array[]%5Bvalor%5D=x&arrayObjeto[].valor=a&arrayObjeto[].valor=b&arrayObjeto[].numero=1&arrayObjeto[].numero=2&arrayObjeto[].nulo=null&arrayObjeto[].indefinido=undefined&arrayObjeto[].negativo=-99&arrayObjeto[].float=1.75&arrayObjeto[].array[]=a&arrayObjeto[].array[]=b&arrayObjeto[].array[]=c&arrayObjeto[].array[]=null&arrayObjeto[].array[]=undefined&arrayObjeto[].arrayObjeto[].valor=deep1&arrayObjeto[].arrayObjeto[].valor=deep2&arrayObjeto[].arrayObjeto[].numero=10&arrayObjeto[].arrayObjeto[].numero=-20&arrayObjeto[].arrayObjeto[].nulo=null&arrayObjeto[].arrayObjeto[].indefinido=undefined&arrayAninhado[][]=a&arrayAninhado[][]=b&arrayAninhado[][]=c&arrayAninhado[][]=null&arrayAninhado[][]=undefined&arrayAninhado[][]=-1&arrayAninhado[][]=2.5&arrayAninhado[][]=Infinity&arrayAninhado[][]=-Infinity&arrayAninhado[][]=NaN&matriz[0][0]=00&matriz[0][1]=01&matriz[1][0]=10&matriz[1][1]=11&objetoAninhado.a.b.c=deep&objetoAninhado.a.b.numero=42&objetoAninhado.a.b.null=null&objetoAninhado.a.b.undefined=undefined&objetoAninhado.a.array[]=x&objetoAninhado.a.array[]=y&objetoAninhado.a.array[]=-1&objetoAninhado.a.array[]=null&chaveComPonto%2Eescapado=valor&chaveComEspaco%20aqui=valor&chaveComAcento%20caf%C3%A9=valor&json=%7B%22a%22%3A1%2C%22b%22%3A%5B1%2C2%5D%7D&jsonArray=%5B1%2C2%2C3%5D&jsonNull=%7B%22x%22%3Anull%7D&base64=SGVsbG8gV29ybGQ%3D&url=https%3A%2F%2Fexemplo.com%2Fpath%3Fa%3D1%26b%3D2&email=user%40example.com&data=2024-01-15T10%3A30%3A00Z&uuid=550e8400-e29b-41d4-a716-446655440000&ip=192.168.0.1&boolString=true&boolStringFalse=false&boolNumero=1&boolNumeroZero=0&dup=1&dup=2&dup=3
