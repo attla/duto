@@ -12,7 +12,7 @@ import { _root } from '@/utils'
 export default command({
 	meta: {
 		name: 'migrate',
-		description: '🗃️ Migration performs\n',
+		description: 'Migration performs',
 	},
 	args: {
 		remote: {

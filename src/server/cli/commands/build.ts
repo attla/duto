@@ -7,7 +7,7 @@ import { platforms, build, normalizePlatform, platformError } from '../utils'
 export default command({
 	meta: {
 		name: 'build',
-		description: '🗂️  Perform the build\n',
+		description: 'Perform the build',
 	},
 	args: {
 		platform: {

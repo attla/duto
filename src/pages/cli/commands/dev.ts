@@ -23,7 +23,7 @@ export const args = {
 export default command({
   meta: {
 		name: 'dev',
-		description: '🧪  Start dev server\n',
+		description: 'Start dev server',
 	}, // @ts-ignore
   args: {
     ...args,

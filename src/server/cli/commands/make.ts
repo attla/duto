@@ -11,7 +11,7 @@ import * as stub from '../stubs'
 export default command({
 	meta: {
 		name: 'make',
-		description: '📄 Create new files\n',
+		description: 'Create new files',
 	},
 	async run({ args }) {
 		const alias = process.argv[2]?.startsWith('make:')

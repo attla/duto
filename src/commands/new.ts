@@ -55,7 +55,7 @@ function copyDir(srcDir: string, destDir: string) {
 export default command({
 	meta: {
 		name: 'new',
-		description: '📄 Create new project with duto\n',
+		description: 'Create a new project from a template',
 	},
   args: {
     install: {
@@ -76,97 +76,106 @@ export default command({
       options: templates,
     },
   },
-	async run({ args }) { // @ts-ignore
-    let dir = args._[0]
-    if (dir) {
-      step(bold('Using target directory: '+ dim('/'+ dir.replace(/^\//, ''))))
-    } else {
-      dir = await input({ message: 'Target directory', default: _root })
-      if (!dir.startsWith(_root))
-        dir = join(_root, dir)
-    }
+  async run({ args }) {
 
-    const type = args.type || (await select({
-      loop: true,
-      message: 'Which type of project is it?',
-      choices: types.map(v => ({ title: v, value: v})),
-    }))
 
-    if (!type)
-      throw new Error('No type selected')
-    if (!types.includes(type))
-      throw new Error(`Invalid type selected: ${type}`)
+    try {
+      // @ts-ignore
+      let dir = args._[0]
+      if (dir) {
+        step(bold('Using target directory: '+ dim('/'+ dir.replace(/^\//, ''))))
+      } else {
+        dir = await input({ message: 'Target directory', default: _root })
+        if (!dir.startsWith(_root))
+          dir = join(_root, dir)
+      }
 
-    const dirs = [type === 'server' ? 'base' : '']
-    const name = basename(/^(\.\/|\.\\|\.)$/.test(dir) ? _root : dir)
-
-    if (type === 'server') {
-      const template = args.template || (await select({
+      const type = args.type || (await select({
         loop: true,
-        message: 'Which template do you want to use?',
-        choices: templates.map(v => ({ title: v, value: v})),
-        default: 'workerd',
+        message: 'Which type of project is it?',
+        choices: types.map(v => ({ title: v, value: v})),
       }))
 
-      if (!template)
-        throw new Error('No template selected')
-      if (!templates.includes(template))
-        throw new Error(`Invalid template selected: ${template}`)
+      if (!type)
+        throw new Error('No type selected')
+      if (!types.includes(type))
+        throw new Error(`Invalid type selected: ${type}`)
 
-      dirs.push(template)
-    }
+      const dirs = [type === 'server' ? 'base' : '']
+      const name = basename(/^(\.\/|\.\\|\.)$/.test(dir) ? _root : dir)
 
-    if (
-      existsSync(dir) && readdirSync(dir).length > 0
-      && !(await confirm({ message: 'Directory not empty. Continue?', default: false }))
-    ) {
-      process.exit(1)
-    } else {
-      mkdirp(dir)
-    }
+      if (type === 'server') {
+        const template = args.template || (await select({
+          loop: true,
+          message: 'Which template do you want to use?',
+          choices: templates.map(v => ({ title: v, value: v})),
+          default: 'workerd',
+        }))
 
-    const spinner = createSpinner('Cloning project..').start()
-    for (const d of dirs) {
-      const templateDir = resolve(import.meta.dir, `./templates/${type}/`+ d)
-      const files = readdirSync(templateDir)
-      for (const file of files)
-        copy(join(templateDir, file), join(dir, renameFiles[file] ?? file))
-    }
+        if (!template)
+          throw new Error('No template selected')
+        if (!templates.includes(template))
+          throw new Error(`Invalid template selected: ${template}`)
 
-    spinner.success(bold('Cloned project'))
-
-    const pkgPath = join(dir, 'package.json')
-    if (existsSync(pkgPath)) {
-      const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'))
-      pkg.name = name
-      writeFileSync(join(dir, 'package.json'), JSON.stringify(pkg, null, 2))
-    }
-
-
-    const install = args.install || (await confirm({ message: 'Install dependencies?', default: false }))
-    if (install) {
-      const spinner2 = createSpinner('Installing project dependencies').start()
-      const proc = Bun.spawn(['bun', 'i'], { stdout: 'ignore', stderr: 'inherit' })
-      const procExit = await proc.exited
-
-      if (procExit === 0) {
-        spinner2.success(bold('Installed dependencies'))
-      } else {
-        spinner2.stop({
-          mark: red('×'),
-          text: 'Failed to install project dependencies',
-        })
-        exit(procExit)
+        dirs.push(template)
       }
+
+      if (
+        existsSync(dir) && readdirSync(dir).length > 0
+        && !(await confirm({ message: 'Directory not empty. Continue?', default: false }))
+      ) {
+        process.exit(1)
+      } else {
+        mkdirp(dir)
+      }
+
+      const spinner = createSpinner('Cloning project..').start()
+      for (const d of dirs) {
+        const templateDir = resolve(import.meta.dir, `./templates/${type}/`+ d)
+        const files = readdirSync(templateDir)
+        for (const file of files)
+          copy(join(templateDir, file), join(dir, renameFiles[file] ?? file))
+      }
+
+      spinner.success(bold('Cloned project'))
+
+      const pkgPath = join(dir, 'package.json')
+      if (existsSync(pkgPath)) {
+        const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'))
+        pkg.name = name
+        writeFileSync(join(dir, 'package.json'), JSON.stringify(pkg, null, 2))
+      }
+
+
+      const install = args.install || (await confirm({ message: 'Install dependencies?', default: false }))
+      if (install) {
+        const spinner2 = createSpinner('Installing project dependencies').start()
+        const proc = Bun.spawn(['bun', 'i'], { stdout: 'ignore', stderr: 'inherit' })
+        const procExit = await proc.exited
+
+        if (procExit === 0) {
+          spinner2.success(bold('Installed dependencies'))
+        } else {
+          spinner2.stop({
+            mark: red('×'),
+            text: 'Failed to install project dependencies',
+          })
+          exit(procExit)
+        }
+      }
+
+      event(bold('Project successfully created'))
+      if (dir != _root) {
+        rn()
+        console.log(
+          dim('Get started with:'),
+          bold(`cd ${name} && duto dev`),
+        )
+      }
+    } catch (e) {
+      // @ts-ignore
+      if (!['ExitPromptError'].includes(e?.name)) throw e
     }
 
-    event(bold('Project successfully created'))
-    if (dir != _root) {
-      rn()
-      console.log(
-        dim('Get started with:'),
-        bold(`cd ${name} && duto dev`),
-      )
-    }
 	},
 })

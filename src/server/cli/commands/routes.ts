@@ -6,7 +6,7 @@ import { getRoutes } from '$/routes'
 export default command({
 	meta: {
 		name: 'routes',
-		description: '📒 Displays all registered routes\n',
+		description: 'Displays all registered routes',
 	},
 	args: {
 		path: {

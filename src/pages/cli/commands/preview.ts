@@ -9,7 +9,7 @@ import { getConfig, preview } from '../utils'
 export default command({
   meta: {
 		name: 'preview',
-		description: '💻  Locally preview production build\n',
+		description: 'Locally preview production build',
 	}, // @ts-ignore
 	args,
   async run({ args }) {

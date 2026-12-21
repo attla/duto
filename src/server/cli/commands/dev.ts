@@ -22,7 +22,7 @@ import { $dev, setEnv } from '$/utils/environment'
 export default command({
 	meta: {
 		name: 'dev',
-		description: '💻 Start the localhost server\n',
+		description: 'Start the localhost server',
 	},
 	args: {
 		port: {

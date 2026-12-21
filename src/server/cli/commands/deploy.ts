@@ -11,7 +11,7 @@ import { _root } from '@/utils'
 export default command({
 	meta: {
 		name: 'deploy',
-		description: '☁️  Perform the build and execute deploy\n',
+		description: 'Perform the build and execute deploy',
 	},
 	args: {
 		platform: {

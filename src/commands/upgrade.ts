@@ -1,30 +1,37 @@
 import { command } from 't0n/cli'
-import { dim, green } from 't0n/color'
-import { event, error, step, log, rn } from 't0n/log'
-import { _root } from '@/utils'
+import { green, dim } from 't0n/color'
+import { event } from 't0n/log'
+import { createSpinner } from 'nanospinner'
 import { version } from '!/package.json'
 
-import { createSpinner } from 'nanospinner'
-
 export default command({
-	meta: {
-		name: 'upgrade',
-		description: '📄 Upgrade to latest version of Duto\n',
-	},
-  async run({ args }) { // @ts-ignore
+  meta: {
+    name: 'upgrade',
+    description: 'Upgrade to latest version of Duto',
+  },
+  async run() {
     const spinner = createSpinner('Upgrading...').start()
 
-    const proc = Bun.spawn(['bun', 'update', '-g', 'duto'], { stdout: 'ignore', stderr: 'ignore' })
-    const exitCode = await proc.exited
+    const proc = Bun.spawn(['bun', 'update', '-g', 'duto', '--force'], { stdout: 'pipe', stderr: 'pipe' })
 
-    if (exitCode === 0) {
-      spinner.success({ text: 'Upgraded' })
-    } else {
-      spinner.error({ text: `Falha ao atualizar duto (exit ${exitCode})` })
+    const [exitCode, stdout, stderr] = await Promise.all([
+      proc.exited,
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ])
+
+    if (exitCode !== 0) {
+      spinner.error({ text: 'Failed to upgrade Duto' })
+      stderr && console.error(stderr)
+      // stdout && console.log(stdout)
       process.exit(exitCode)
     }
 
-    event(green('Congrats!') + ` You're already on the latest version of Duto.`)
-    // event(green('Congrats!') + ` You're already on the latest version of Duto ${dim(`(which is v${version})`)}`)
-	},
+    const match = (stdout + '\n' + stderr).match(/duto.*?(\d+\.\d+\.\d+)\s*->\s*(\d+\.\d+\.\d+)/i,)
+    if (!match) return spinner.success({ text: 'Already up to date' })
+    spinner.success({ text: 'Upgraded' })
+
+    const [, oldVersion, newVersion] = match
+    event(`${dim(version ?? 'unknown')} → ${green(newVersion)}`)
+  },
 })

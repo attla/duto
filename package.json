@@ -1,7 +1,7 @@
 {
   "name": "duto",
-  "description": "All-in-one serverless framework for web artisans",
-  "version": "0.261207.1",
+  "description": "Duto is a all-in-one serverless framework for web artisans.",
+  "version": "0.261220.0",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.d.ts",

@@ -10,7 +10,7 @@ import { filesize, shell } from '@/utils'
 export default command({
 	meta: {
 		name: 'build',
-		description: '🗂️  Perform the build for production\n',
+		description: 'Perform the build for production',
 	},
   args: {
 		minify: {
