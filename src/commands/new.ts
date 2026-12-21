@@ -3,6 +3,7 @@ import { command } from 't0n/cli'
 import { bold, dim, red } from 't0n/color'
 import { event, step, rn } from 't0n/log'
 import { _root } from '@/utils'
+import versions from './version.json'
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import confirm from '@inquirer/confirm'
@@ -11,7 +12,22 @@ import select from '@inquirer/select'
 import { createSpinner } from 'nanospinner'
 import { exit } from 'node:process'
 
-const types = ['pages', 'server']
+// internals
+Object.assign(versions, {
+  cripta: '0.x',
+  duto: '0.x',
+  forj: '0.x',
+  t0n: '0.x',
+})
+
+let isWorkspace = false
+const rootPackage = join(_root, 'package.json')
+if (existsSync(rootPackage)) {
+  const rootPkg = JSON.parse(readFileSync(rootPackage, 'utf-8'))
+  isWorkspace = 'catalog' in rootPkg
+}
+
+const types = ['pages', 'server', 'workspace']
 const templates = [
   'aws',
   'workerd',
@@ -22,7 +38,6 @@ const renameFiles: Record<string, string | undefined> = {
   _gitignore: '.gitignore',
   _gitkeep: '.gitkeep',
 }
-
 
 function mkdirp(dir: string) {
   try {
@@ -55,7 +70,8 @@ function copyDir(srcDir: string, destDir: string) {
 export default command({
 	meta: {
 		name: 'new',
-		description: 'Create a new project from a template',
+    description: 'Create a new project from a template',
+    alias: 'c'
 	},
   args: {
     install: {
@@ -77,8 +93,6 @@ export default command({
     },
   },
   async run({ args }) {
-
-
     try {
       // @ts-ignore
       let dir = args._[0]
@@ -142,10 +156,14 @@ export default command({
       const pkgPath = join(dir, 'package.json')
       if (existsSync(pkgPath)) {
         const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'))
-        pkg.name = name
+        if (type != 'workspace') pkg.name = name
+        if (pkg.catalog) Object.entries(versions).forEach(([id, version]) => pkg.catalog[id] = version)
+        for (const key of ['dependencies', 'devDependencies']) { // @ts-ignore
+          if (key in pkg) for (const id in pkg[key]) pkg[key][id] = isWorkspace ? (existsSync(join(_root, 'packages', id)) ? 'workspace:*' : 'catalog:') : (versions[id] || pkg[key][id])
+        }
+
         writeFileSync(join(dir, 'package.json'), JSON.stringify(pkg, null, 2))
       }
-
 
       const install = args.install || (await confirm({ message: 'Install dependencies?', default: false }))
       if (install) {

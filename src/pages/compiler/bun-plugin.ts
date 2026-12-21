@@ -184,41 +184,45 @@ function createPlugins(): Bun.BunPlugin[] {
           return { path }
         })
 
+        const loaders = {
+          '.ts': 'ts',
+          '.tsx': 'tsx',
+          '.js': 'js',
+          '.jsx': 'jsx',
+          '.mts': 'ts',
+          '.cts': 'ts',
+          '.mjs': 'js',
+          '.cjs': 'js',
+        } as const
         build.onResolve({ filter: /^duto/ }, ({ path }) => {
           if (path.endsWith('/hmr') && metadata.hmr)
             return { path: join(_pages, 'client', 'hmr.ts') }
 
           return { path: fileURLToPath(import.meta.resolve('duto')), namespace: 'duto' }
-        }).onResolve(
-          { filter: /^\.\.?\//, namespace: 'duto' },
-          ({ path, importer }) => ({ path: resolve(dirname(fileURLToPath(importer)), path) })
-        ).onLoad(
-          { filter: /.*/, namespace: 'duto' },
-          // async ({ path }) => {
-          //   console.log(path.replace('file://', ''))
-          //   return { contents: `${(await Bun.file(path.replace('file://', '')).text()).replaceAll(`'./`, fi)}\n${metadata.string}`, loader: 'ts' }
-          // }
-          async ({ path }) => ({ contents: `${await Bun.file(path).text()}\n${metadata.string}`, loader: 'ts' })
-        )
+        }).onResolve({ filter: /^\.\.?\//, namespace: 'duto' }, async ({ path, importer, kind, resolveDir, pluginData }) => {
+          if (pluginData?.dutoResolved) return
 
-        // build.onResolve({ filter: /^:duto/ }, args => {
-        //   const id = args.path
+          const result = await build.resolve(path, {
+            kind,
+            importer,
+            resolveDir: dirname(importer),
+            namespace: 'duto',
+            pluginData: { dutoResolved: true },
+          })
 
-        //   if (EXT_RE.test(id) && id.includes('/')) {
-        //     const path = join(_pages, id.replace(VIRTUAL_ID, ''))
-        //     return { path }
-        //   }
+          if (result.errors.length)
+            return { errors: result.errors }
 
-        //   if (id.endsWith('/hmr') && metadata.hmr)
-        //     return { path: join(_pages, 'client', id.replace(VIRTUAL_ID, '') + '.ts') }
+          return { path: result.path, namespace: 'duto'}
+        }).onLoad({ filter: /.*/, namespace: 'duto' }, async ({ path }) => {
+          const extension = extname(path)
 
-        //   return { path: id, namespace: NAMESPACE }
-        // })
 
-        // build.onLoad({ filter: /.*/, namespace: 'duto' }, args => ({
-        //   contents: args.path.endsWith('/i18n') ? metadata.i18n.string : metadata.string,
-        //   loader: 'ts',
-        // }))
+          return {
+            contents: `${await Bun.file(path).text()}\n${metadata.string}`,
+            loader: loaders[extension as keyof typeof loaders] ?? 'ts',
+          }
+        })
 
         build.onLoad({ filter: PAGES_RE }, async args => {
           if (args.path.includes('node_modules') || !args.path.includes(metadata.root)) return

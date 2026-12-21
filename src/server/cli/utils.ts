@@ -1,4 +1,6 @@
-import ts from 'typescript'
+import { SyntaxKind, type Node } from 'typescript/ast'
+import { isClassDeclaration } from 'typescript/ast/is'
+import { API } from 'typescript/sync'
 import { Miniflare } from 'miniflare'
 import { mkdirSync, existsSync, statSync, readdirSync, rmSync, unlinkSync, copyFileSync, writeFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
@@ -57,49 +59,40 @@ const nodeModules = [
   'async_hooks', 'console', 'fsevents',
 ].flatMap(lib => ['node:'+ lib, lib])
 
-const printer = ts.createPrinter()
-function stripDecorators(source: string) {
-  const sourceFile = ts.createSourceFile(
-    'tmp.ts', source, ts.ScriptTarget.ESNext, false
-  )
 
-  const transformer: ts.TransformerFactory<ts.SourceFile> = (context) => {
-    const visit: ts.Visitor = (node) => {
-      if (ts.isClassDeclaration(node) && node.modifiers?.length) {
-        let hasDecorator = false
-        const modifiers = []
+function stripDecorators(source: string): string {
+  using api = new API()
+  using lease = api.createSourceFile('tmp.ts', source)
 
-        for (const m of node.modifiers) {
-          if (m.kind === ts.SyntaxKind.Decorator) {
-            hasDecorator = true
-            continue
-          }
-          modifiers.push(m)
-        }
+  const sourceFile = lease.sourceFile
+  const ranges: { start: number; end: number }[] = []
 
-        if (hasDecorator) {
-          return ts.factory.updateClassDeclaration(
-            node,
-            modifiers.length ? modifiers : undefined,
-            node.name,
-            node.typeParameters,
-            node.heritageClauses,
-            node.members
-          )
+  function visit(node: Node): void {
+    if (isClassDeclaration(node)) {
+      for (const modifier of node.modifiers ?? []) {
+        if (modifier.kind === SyntaxKind.Decorator) {
+          ranges.push({
+            start: modifier.getStart(sourceFile),
+            end: modifier.end,
+          })
         }
       }
-
-      return ts.visitEachChild(node, visit, context)
     }
 
-    return (node) => ts.visitNode(node, visit) as ts.SourceFile
+    node.forEachChild(visit)
   }
 
-  const result = ts.transform(sourceFile, [transformer])
-  const code = printer.printFile(result.transformed[0])
+  visit(sourceFile)
 
-  result.dispose()
-  return code
+  if (!ranges.length) return source
+
+  ranges.sort((a, b) => b.start - a.start)
+
+  for (const { start, end } of ranges) {
+    source = source.slice(0, start) + source.slice(end)
+  }
+
+  return source
 }
 
 const dist = '.duto'

@@ -42,6 +42,7 @@ cli({
   header: `\n${logo} ${['Duto', isColorSupported ? dim('v'+version) : version].join(' ')}\n`,
   commands: {
     new: cmd('new'),
+    create: cmd('new'),
     upgrade: cmd('upgrade'),
     ...commands,
   },
