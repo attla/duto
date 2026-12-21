@@ -32,7 +32,6 @@ try {
     setEnv('duto', pkg.duto)
     commands = (await import(join(_duto, pkg.duto.type, 'cli')))?.default
   }
-
 } catch {}
 
 cli({
@@ -41,7 +40,6 @@ cli({
   version,
   header: `\n${logo} ${['Duto', isColorSupported ? dim('v'+version) : version].join(' ')}\n`,
   commands: {
-    new: cmd('new'),
     create: cmd('new'),
     upgrade: cmd('upgrade'),
     ...commands,

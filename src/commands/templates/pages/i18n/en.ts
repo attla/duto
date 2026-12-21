@@ -1,5 +1,5 @@
 export default {
-  routes: {
+  paths: {
     about: 'about',
     shop: 'shop',
     notfound: 'not-found',

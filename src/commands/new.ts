@@ -5,6 +5,7 @@ import { event, step, rn } from 't0n/log'
 import { _root } from '@/utils'
 import versions from './version.json'
 
+import { homedir } from 'node:os'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import confirm from '@inquirer/confirm'
 import input from '@inquirer/input'
@@ -12,13 +13,12 @@ import select from '@inquirer/select'
 import { createSpinner } from 'nanospinner'
 import { exit } from 'node:process'
 
-// internals
-Object.assign(versions, {
+const internals = {
   cripta: '0.x',
-  duto: '0.x',
+  duto: 'link:'+ join(process.env.BUN_INSTALL_GLOBAL_DIR || join(homedir(), '.bun/install/global'), 'node_modules/duto'),
   forj: '0.x',
   t0n: '0.x',
-})
+}
 
 let isWorkspace = false
 const rootPackage = join(_root, 'package.json')
@@ -71,7 +71,7 @@ export default command({
 	meta: {
 		name: 'new',
     description: 'Create a new project from a template',
-    alias: 'c'
+    alias: ['c', 'new']
 	},
   args: {
     install: {
@@ -159,16 +159,24 @@ export default command({
         if (type != 'workspace') pkg.name = name
         if (pkg.catalog) Object.entries(versions).forEach(([id, version]) => pkg.catalog[id] = version)
         for (const key of ['dependencies', 'devDependencies']) { // @ts-ignore
-          if (key in pkg) for (const id in pkg[key]) pkg[key][id] = isWorkspace ? (existsSync(join(_root, 'packages', id)) ? 'workspace:*' : 'catalog:') : (versions[id] || pkg[key][id])
+          if (key in pkg) for (const id in pkg[key]) pkg[key][id] = isWorkspace ? (existsSync(join(_root, 'packages', id)) ? 'workspace:*' : (id in internals ? internals[id] : 'catalog:')) : (versions[id] || pkg[key][id])
         }
 
         writeFileSync(join(dir, 'package.json'), JSON.stringify(pkg, null, 2))
       }
 
+      if (type === 'workspace') {
+        for (const folder of ['apis', 'apps', 'packages']) {
+          const folderPath = join(dir, folder)
+          !existsSync(folderPath) && mkdirSync(folderPath, { recursive: true })
+        }
+      }
+
       const install = args.install || (await confirm({ message: 'Install dependencies?', default: false }))
       if (install) {
         const spinner2 = createSpinner('Installing project dependencies').start()
-        const proc = Bun.spawn(['bun', 'i'], { stdout: 'ignore', stderr: 'inherit' })
+        // stdout: 'ignore'
+        const proc = Bun.spawn(['bun', 'i'], { cwd: dir, stdout: 'inherit', stderr: 'inherit' })
         const procExit = await proc.exited
 
         if (procExit === 0) {
